@@ -202,6 +202,7 @@ fun BachataOnScreenController(
     isEditMode: Boolean = false,
     onExitEditMode: () -> Unit = {},
     onKeyChange: (XKeycode, Boolean) -> Unit,
+    onLeftStick: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -347,6 +348,7 @@ fun BachataOnScreenController(
                     rightKey = XKeycode.KEY_D,
                     accentColor = Color(0xFFE0F2FE),
                     hapticsEnabled = config.hapticsEnabled,
+                    onAnalog = onLeftStick,
                     onKey = ::dispatchKey
                 )
                 DynamicFloatingAnalogZone(
@@ -1015,6 +1017,7 @@ private fun DynamicFloatingAnalogZone(
     rightKey: XKeycode,
     accentColor: Color,
     hapticsEnabled: Boolean,
+    onAnalog: ((Int, Int) -> Unit)? = null,
     onKey: (XKeycode, Boolean) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1048,6 +1051,7 @@ private fun DynamicFloatingAnalogZone(
     }
 
     fun releaseAll() {
+        onAnalog?.invoke(128, 128)
         for (k in activeKeys.toList()) {
             onKey(k, false)
         }
@@ -1057,7 +1061,7 @@ private fun DynamicFloatingAnalogZone(
     }
 
     Box(
-        modifier = modifier.pointerInput(upKey, downKey, leftKey, rightKey, hapticsEnabled) {
+        modifier = modifier.pointerInput(upKey, downKey, leftKey, rightKey, hapticsEnabled, onAnalog) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 val startPos = down.position
@@ -1083,7 +1087,12 @@ private fun DynamicFloatingAnalogZone(
                             raw
                         }
                         knobOffset = clamped
-                        updateDirections(clamped.x, clamped.y)
+                        if (onAnalog != null) {
+                            val (x, y) = mapLeftTouchStick(raw.x, raw.y, baseRadiusPx)
+                            onAnalog(x, y)
+                        } else {
+                            updateDirections(clamped.x, clamped.y)
+                        }
                         change.consume()
                     }
                 } finally {

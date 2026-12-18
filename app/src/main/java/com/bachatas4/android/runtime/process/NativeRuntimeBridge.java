@@ -11,10 +11,13 @@ public final class NativeRuntimeBridge {
     private static volatile boolean loaded = false;
     private static volatile String loadError = null;
 
+    public static final boolean renderMonitorLoaded;
+
     static {
         try {
             System.loadLibrary("c++_shared");
         } catch (Throwable ignored) {}
+        renderMonitorLoaded = com.ggtech.pgps4.RenderFrameMonitor.preload();
         try {
             System.loadLibrary("bachata_native_runtime");
             loaded = true;

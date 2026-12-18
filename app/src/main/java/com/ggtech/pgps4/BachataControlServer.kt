@@ -31,6 +31,9 @@ object BachataControlServer {
         private set
 
     private val activeKeys = mutableSetOf<XKeycode>()
+    // Guard the axis pair with the same lock used for composing input packets.
+    private var touchLx = 128
+    private var touchLy = 128
     private val inputSeq = AtomicLong(0L)
     private val frameEventCount = AtomicLong(0L)
     @Volatile private var extraMask: Int = 0
@@ -151,6 +154,17 @@ object BachataControlServer {
         pushSnapshot()
     }
 
+    fun onTouchLeftStick(x: Int, y: Int) {
+        val lx = x.coerceIn(0, 255)
+        val ly = y.coerceIn(0, 255)
+        synchronized(activeKeys) {
+            if (touchLx == lx && touchLy == ly) return
+            touchLx = lx
+            touchLy = ly
+        }
+        pushSnapshot()
+    }
+
     fun onMaskChange(mask: Int, pressed: Boolean) {
         extraMask = if (pressed) (extraMask or mask) else (extraMask and mask.inv())
         pushSnapshot()
@@ -158,14 +172,16 @@ object BachataControlServer {
 
     private fun pushSnapshot() {
         var buttons = extraMask
-        var lx = 128
-        var ly = 128
+        var lx: Int
+        var ly: Int
         var rx = 128
         var ry = 128
         var l2 = 0
         var r2 = 0
 
         synchronized(activeKeys) {
+            lx = touchLx
+            ly = touchLy
             if (XKeycode.KEY_UP in activeKeys) buttons = buttons or BTN_UP
             if (XKeycode.KEY_DOWN in activeKeys) buttons = buttons or BTN_DOWN
             if (XKeycode.KEY_LEFT in activeKeys) buttons = buttons or BTN_LEFT
@@ -226,7 +242,11 @@ object BachataControlServer {
     fun stop() {
         running.set(false)
         frameEventCount.set(0L)
-        synchronized(activeKeys) { activeKeys.clear() }
+        synchronized(activeKeys) {
+            activeKeys.clear()
+            touchLx = 128
+            touchLy = 128
+        }
         extraMask = 0
         synchronized(this) {
             // The socket owns the stream. Closing a buffered writer can block flushing stale input.

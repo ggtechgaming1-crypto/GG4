@@ -282,7 +282,17 @@ object GameConfigManager {
     fun globalFpsTarget(context: Context): Int =
         if (getThermalProfile(context) == "cool") 30 else 0
 
+    fun renderFpsTarget(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt("render_fps_target", 0).takeIf { it == 30 } ?: 0
+
+    fun setRenderFpsTarget(context: Context, fps: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putInt("render_fps_target", if (fps == 30) 30 else 0).apply()
+    }
+
     fun getEffectiveFrameGenMode(context: Context, titleId: String): String {
+        if (renderFpsTarget(context) > 0) return "off"
         if (useTitleCompat(context, titleId)) return "off"
         if (getThermalProfile(context) in listOf("cool", "compat")) return "off"
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
