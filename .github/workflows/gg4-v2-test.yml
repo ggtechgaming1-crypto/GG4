@@ -1,0 +1,51 @@
+name: GG4 V2 Test Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [save-fix-0.1.1]
+permissions:
+  contents: read
+concurrency:
+  group: gg4-v2-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    if: github.ref == 'refs/heads/save-fix-0.1.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+          cache-read-only: true
+      - name: Check display, pacing and marker packet boundaries
+        run: |
+          python3 scripts/check_display.py
+          g++ -std=c++20 -fsanitize=undefined -O2 -Itools/cb183/headers tools/cb183/packet.cpp -o /tmp/gg4-check
+          /tmp/gg4-check
+      - name: Restore the tested ARM64 runtime and drivers
+        run: bash scripts/prepare.sh
+      - name: Test source and build the APK
+        run: gradle -Pgg4SourceTest=true :app:testDebugUnitTest :app:assembleDebug --build-cache --no-daemon
+      - name: Check the APK and pinned engine
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk GG4-v2-source-test.apk
+          python3 scripts/prepare.py --check-build GG4-v2-source-test.apk
+          unzip -Z1 GG4-v2-source-test.apk | grep -Fx 'lib/arm64-v8a/libgg4_render_pacing.so'
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$signer" verify GG4-v2-source-test.apk
+          "${signer%/*}/aapt" dump badging GG4-v2-source-test.apk > apk-badging.txt
+          grep -E "^package: name='com\.ggtech\.gg4\.sourcev2' versionCode='2' versionName='0\.1\.1'" apk-badging.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GG4-v2-source-test
+          path: GG4-v2-source-test.apk
+          if-no-files-found: error
+          retention-days: 14

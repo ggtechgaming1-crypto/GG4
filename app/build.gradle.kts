@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val gg4SourceTest = providers.gradleProperty("gg4SourceTest").map { it == "true" }.orElse(false)
+
 android {
     namespace = "com.ggtech.pgps4"
     compileSdk = 35
@@ -12,8 +14,8 @@ android {
         applicationId = "com.ggtech.gg4"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -29,8 +31,13 @@ android {
     // Local debug builds install alongside the signed GG4 baseline.
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".dev"
-            versionNameSuffix = "-dev"
+            // The V2 candidate installs alongside both GG4 and older test APKs.
+            if (gg4SourceTest.get()) {
+                applicationIdSuffix = ".sourcev2"
+            } else {
+                applicationIdSuffix = ".dev"
+                versionNameSuffix = "-dev"
+            }
         }
     }
 
@@ -68,6 +75,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.9.3")

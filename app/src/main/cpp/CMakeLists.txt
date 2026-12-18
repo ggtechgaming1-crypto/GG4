@@ -62,3 +62,10 @@ if(EXISTS "${PGPS4_FEX_ROOT}/fex_build/FEXCore/Source/libFEXCore.a")
         ${log-lib} android dl z m
     )
 endif()
+
+# Load this global interposer before the pinned Bionic core. The original frame
+# and command functions are called via an explicit RTLD_NOLOAD core handle.
+add_library(gg4_render_pacing SHARED gg4_render_pacing.cpp)
+target_compile_features(gg4_render_pacing PRIVATE cxx_std_20)
+target_link_options(gg4_render_pacing PRIVATE "-Wl,-z,global")
+target_link_libraries(gg4_render_pacing dl)

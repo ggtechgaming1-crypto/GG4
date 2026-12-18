@@ -141,6 +141,8 @@ object BionicRuntimeClient {
         } catch (_: Throwable) {}
     }
 
+    internal fun hasActiveBinding(): Boolean = activeConn != null
+
     fun stop(context: Context?) {
         try {
             serviceMessenger?.send(Message.obtain(null, BionicRuntimeService.MSG_STOP))

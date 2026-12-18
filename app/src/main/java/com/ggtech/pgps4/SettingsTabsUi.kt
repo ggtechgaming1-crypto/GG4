@@ -257,23 +257,9 @@ fun GraphicsSettingsTab(context: Context) {
                     GameConfigManager.setThermalProfile(context, "compat")
                     statusMsg = "Compatibility enabled. Restart game."
                 }) { Text(if (thermalProfile == "compat") "✓ Compatibility" else "Compatibility") }
-                var testMode by remember { mutableStateOf(GameConfigManager.captainChoice(context)) }
-                Text("Captain Blood • Test $testMode", fontWeight = FontWeight.Bold)
-                Text("Start with B. A/B use accurate readbacks, C/D disable them. A/D copy buffers. Off restores previous settings. Restart after changes.", style = MaterialTheme.typography.bodySmall)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("B", "A", "C", "D", "Off").forEach { mode ->
-                        OutlinedButton(onClick = {
-                            GameConfigManager.setCaptainChoice(context, mode)
-                            testMode = mode
-                        }) { Text(if (testMode == mode) "✓ $mode" else mode) }
-                    }
-                }
-                OutlinedButton(onClick = {
-                    CaptainExit.copy(context)
-                }) { Text("Copy last Captain Blood report") }
                 val thermalDesc = when (thermalProfile) {
                     "compat" -> "60 Hz VBlank • No FPS hook or frame generation. FPS may be unavailable. Choose Balanced to restore saved timing."
-                    "cool" -> "30 FPS target if supported • Frame generation off"
+                    "cool" -> "Cool profile • Frame generation off; choose Render FPS separately"
                     "turbo" -> "Turbo • No GG4 FPS cap"
                     else -> "Balanced • No GG4 FPS cap"
                 }
@@ -442,7 +428,7 @@ fun GraphicsSettingsTab(context: Context) {
                 var fpsOverlayOn by remember { mutableStateOf(GameConfigManager.isFpsOverlayEnabled(context)) }
                 SettingSwitchRow(
                     title = "Real-Time FPS Counter",
-                    subtitle = "Show live Vulkan FPS & frametime HUD in-game",
+                    subtitle = "Show measured guest render FPS and other selected metrics",
                     checked = fpsOverlayOn,
                     onCheckedChange = {
                         fpsOverlayOn = it
@@ -450,6 +436,29 @@ fun GraphicsSettingsTab(context: Context) {
                         statusMsg = "Real-Time FPS HUD: ${if (it) "ON" else "OFF"}"
                     }
                 )
+
+                var renderTarget by remember { mutableStateOf(GameConfigManager.renderFpsTarget(context)) }
+                Text("Render FPS target (restart game)", style = MaterialTheme.typography.bodyMedium)
+                Text("Paces guest workloads before rendering. Does not set the display refresh rate.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Auto", 30 to "30 Render FPS").forEach { (target, label) ->
+                        val set = {
+                            renderTarget = target
+                            GameConfigManager.setRenderFpsTarget(context, target)
+                            statusMsg = "Render target updated. Restart the game to apply."
+                        }
+                        if (target == renderTarget) Button(onClick = set) { Text("✓ $label") }
+                        else OutlinedButton(onClick = set) { Text(label) }
+                    }
+                }
+                var metrics by remember { mutableStateOf(RenderHudSettings.visible(context)) }
+                if (fpsOverlayOn) RenderHudMetric.entries.forEach { metric ->
+                    SettingSwitchRow(metric.label, "", metric in metrics) { checked ->
+                        RenderHudSettings.setVisible(context, metric, checked)
+                        metrics = RenderHudSettings.visible(context)
+                    }
+                }
 
                 var vblankInput by remember(thermalProfile) {
                     mutableStateOf(GameConfigManager.getEffectiveVblankFrequency(context, "global").toString())
@@ -508,7 +517,9 @@ fun GraphicsSettingsTab(context: Context) {
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    if (thermalProfile in listOf("cool", "compat")) "Disabled by current profile" else "Restart the game to apply",
+                    if (renderTarget > 0) "Disabled while 30 Render FPS is selected"
+                    else if (thermalProfile in listOf("cool", "compat")) "Disabled by current profile"
+                    else "Restart the game to apply",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -520,9 +531,9 @@ fun GraphicsSettingsTab(context: Context) {
                             statusMsg = "ZeroFG -> $label"
                         }
                         if (fgMode == modeVal) {
-                            Button(enabled = thermalProfile !in listOf("cool", "compat"), onClick = onPick) { Text(label) }
+                            Button(enabled = renderTarget == 0 && thermalProfile !in listOf("cool", "compat"), onClick = onPick) { Text(label) }
                         } else {
-                            OutlinedButton(enabled = thermalProfile !in listOf("cool", "compat"), onClick = onPick) { Text(label) }
+                            OutlinedButton(enabled = renderTarget == 0 && thermalProfile !in listOf("cool", "compat"), onClick = onPick) { Text(label) }
                         }
                     }
                 }
@@ -697,7 +708,7 @@ fun GraphicsSettingsTab(context: Context) {
 }
 
 @Composable
-fun AudioSystemSettingsTab(context: Context) {
+fun AudioSystemSettingsTab(context: Context, saveRuntimeBusy: () -> Boolean) {
     var cfg by remember { mutableStateOf(GameConfigManager.loadConfig(context, "global")) }
     var statusMsg by remember { mutableStateOf("") }
 
@@ -713,6 +724,8 @@ fun AudioSystemSettingsTab(context: Context) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        SaveDataCard(context.filesDir, gameActive = saveRuntimeBusy)
+
         // 1. Audio Settings
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -1193,5 +1206,27 @@ fun MainLogsTab(
         }
 
         Text(text = activeLogText, style = MaterialTheme.typography.bodySmall)
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                var testMode by remember { mutableStateOf(GameConfigManager.captainChoice(context)) }
+                Text("Captain Blood • Test $testMode", fontWeight = FontWeight.Bold)
+                Text("Start with B. A/B use accurate readbacks, C/D disable them. A/D copy buffers. Off restores previous settings. Restart after changes.", style = MaterialTheme.typography.bodySmall)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("B", "A", "C", "D", "Off").forEach { mode ->
+                        OutlinedButton(onClick = {
+                            GameConfigManager.setCaptainChoice(context, mode)
+                            testMode = mode
+                        }) { Text(if (testMode == mode) "✓ $mode" else mode) }
+                    }
+                }
+                OutlinedButton(onClick = {
+                    CaptainExit.copy(context)
+                }) { Text("Copy last Captain Blood report") }
+            }
+        }
     }
 }

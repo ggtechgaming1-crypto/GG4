@@ -59,7 +59,8 @@ class BionicRuntimeService : Service() {
                     stopNativeAndExit()
                 }
                 MSG_SET_FPS_LIMIT -> {
-                    NativeFpsLimiter.setLimit(msg.arg1)
+                    // This option is applied when the native session starts.
+                    // Never route it to the older display/swapchain limiter.
                 }
             }
         }
@@ -111,9 +112,11 @@ class BionicRuntimeService : Service() {
                     return@Thread
                 }
                 val skipPacer = envp.contains("PGPS4_SKIP_PACER=1")
-                val pacerStatus = if (skipPacer) "Compatibility (hook skipped)"
-                    else NativeFpsLimiter.installAndSet(initialFpsLimit)
-                writeLine(logPfd, "[GG4-FPS] $pacerStatus | requested=${if (initialFpsLimit > 0) "${initialFpsLimit}fps" else "Auto"}")
+                val renderTarget = if (skipPacer) 0 else initialFpsLimit
+                val renderReady = NativeRuntimeBridge.renderMonitorLoaded &&
+                    RenderFrameMonitor.nativeStart(renderTarget)
+                writeLine(logPfd, "[GG4-FPS] Render integration=$renderReady | target=$renderTarget")
+                if (!renderReady) writeLine(logPfd, "[GG4-FPS] Guest render pacing/monitor unavailable")
                                 try {
                     SDLActivity.setContext(applicationContext)
                     SDLAudioManager.setContext(applicationContext)
@@ -151,20 +154,17 @@ class BionicRuntimeService : Service() {
                     writeLine(logPfd, "[GG4-BIONIC] onNativeExit($exitCode)")
                 }
                 val fd = logPfd?.fd ?: -1
-                val fpsReporter = if (skipPacer) null else Thread({
+                val fpsReporter = if (!renderReady) null else Thread({
                     while (running.get()) {
                         try {
                             Thread.sleep(500L)
                             if (!running.get()) break
-                            val stats = NativeFpsLimiter.getSwapchainStats()
-                            if (stats.isNotEmpty() && !stats.startsWith("0.0|")) {
-                                writeLine(logPfd, "PGPS4_SC_FPS=$stats")
-                            }
+                            writeLine(logPfd, "GG4_RENDER_FPS=${RenderFrameMonitor.nativeStats()}")
                         } catch (_: Throwable) {
                             break
                         }
                     }
-                }, "GG4-SwapchainFps").apply {
+                }, "GG4-RenderFps").apply {
                     isDaemon = true
                     start()
                 }

@@ -273,7 +273,25 @@ object GameBootManager {
         (bin.sfoTitleId?.takeIf { it.isNotBlank() } ?: bin.name.substringBefore('/'))
             .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "CUSA00000" }
 
+    internal fun hasSaveRuntimeSurface(): Boolean = activeSurface != null
+
     fun startSession(
+        bin: Ps4BinaryInfo,
+        pgps4Root: File,
+        appFilesDir: File,
+        surface: Surface
+    ): Result<ActiveGameSessionInfo> = try {
+        SaveTransferGate.withLock {
+            check(surface.isValid) { "The game surface is no longer available." }
+            SaveZipStore(appFilesDir).recover()
+            startSessionUnlocked(bin, pgps4Root, appFilesDir, surface).onFailure { activeSurface = null }
+        }
+    } catch (error: Exception) {
+        activeSurface = null
+        Result.failure(error)
+    }
+
+    private fun startSessionUnlocked(
         bin: Ps4BinaryInfo,
         pgps4Root: File,
         appFilesDir: File,
@@ -356,7 +374,7 @@ object GameBootManager {
             val fgMode = GameConfigManager.getEffectiveFrameGenMode(ctx, safeId)
             val targetHz = GameConfigManager.frameGenTargetHz(vblankFreq, fgMode)
             val refreshMilliHz = targetHz * 1000
-            val effectivePacerFps = if (titleCompat) 0 else GameConfigManager.globalFpsTarget(ctx)
+            val effectivePacerFps = if (thermalProfile == "compat") 0 else GameConfigManager.renderFpsTarget(ctx)
             val drvMode = RuntimeEngine.getDriverMode(ctx)
             val bootCfg = GameConfigManager.loadConfig(ctx, safeId)
             appendBridgeLog("[GG4-Display] Global request ${bootCfg.internalScreenWidth}x${bootCfg.internalScreenHeight} | Output ${bootCfg.windowWidth}x${bootCfg.windowHeight} | FPS target=$effectivePacerFps (0=auto)")
@@ -500,6 +518,10 @@ object GameBootManager {
         argvList.add("--game")
         argvList.add(ebootFile.absolutePath)
         val argv = argvList.toTypedArray()
+            val captureFps = RenderHudSettings.recordDiagnostics(ctx)
+            val fpsLog = if (captureFps) File(ctx.filesDir, "last_fps_diagnostics.txt") else null
+            var lastFpsRecordNs = 0L
+            if (fpsLog != null) runCatching { fpsLog.writeText("") }
             val probe = if (cb != "Off") CaptainProbe(ctx, safeId, cb, vkLabel.substringBefore(" ("),
                 "${bootCfg.windowWidth}x${bootCfg.windowHeight}") else null
             BionicRuntimeClient.start(
@@ -512,7 +534,23 @@ object GameBootManager {
                 onLog = { line ->
                     probe?.record(line)
                     if (line.contains("regmem_stall")) lastWaitMs = android.os.SystemClock.elapsedRealtime()
-                    if (line.startsWith("PGPS4_SC_FPS=")) {
+                    if (line.startsWith("GG4_RENDER_FPS=")) {
+                        val sample = RenderSample.parse(line.substringAfter('=')) ?: return@start
+                        renderSample = sample
+                        if (fpsLog != null && sample.receivedNs - lastFpsRecordNs >= 2_000_000_000L) {
+                            lastFpsRecordNs = sample.receivedNs
+                            runCatching {
+                                // Retain one bounded diagnostic log; never touch game saves.
+                                if (fpsLog.length() > 512 * 1024) fpsLog.writeText("")
+                                fpsLog.appendText(
+                                    "${java.time.Instant.now()} FPS renderFps=${sample.fps}" +
+                                    " guestSubmitDoneFps=${sample.guestFps} boundaries=${sample.boundaries}" +
+                                    " paced=${sample.paced} configInternal=${bootCfg.internalScreenWidth}x${bootCfg.internalScreenHeight}" +
+                                    " surface=$renderSurfaceSize vblankTarget=$vblankFreq fpsCap=$effectivePacerFps frameGen=$fgMode\n"
+                                )
+                            }
+                        }
+                    } else if (line.startsWith("PGPS4_SC_FPS=")) {
                         onSwapchainFpsSample(line.substringAfter("PGPS4_SC_FPS="))
                     } else if (line.contains("BACHATA_PRESENT_TRACE")) {
                         if (line.contains("stage=present_done") && !line.contains("ok=false") && !line.contains("ok=0")) {
@@ -633,6 +671,31 @@ object GameBootManager {
     private val frameTimestampsNs = LongArray(256)
     private var frameWriteIdx = 0
     private var frameSampleCount = 0
+
+    data class RenderSample(
+        val fps: Float, val frameMs: Float, val guestFps: Float,
+        val boundaries: Long, val paced: Long, val receivedNs: Long
+    ) {
+        companion object {
+            fun parse(text: String): RenderSample? {
+                val p = text.trim().split('|')
+                if (p.size != 5) return null
+                val fps = p[0].toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return null
+                val frameMs = p[1].toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return null
+                val guestFps = p[2].toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return null
+                val boundaries = p[3].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+                val paced = p[4].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+                return RenderSample(fps, frameMs, guestFps, boundaries, paced, System.nanoTime())
+            }
+        }
+    }
+
+    @Volatile private var renderSurfaceSize = "pending"
+    fun setRenderSurfaceSize(size: String) { renderSurfaceSize = size }
+    @Volatile private var renderSample: RenderSample? = null
+    fun getRenderSample(): RenderSample? = renderSample?.takeIf {
+        System.nanoTime() - it.receivedNs <= 1_500_000_000L
+    }
     @Volatile private var liveFps: Float = 0f
     @Volatile private var liveFrameTimeMs: Float = 0f
     @Volatile private var lastFrameNs: Long = 0L
@@ -644,6 +707,7 @@ object GameBootManager {
         synchronized(fpsLockObj) {
             frameWriteIdx = 0
             frameSampleCount = 0
+            renderSample = null
             liveFps = 0f
             liveFrameTimeMs = 0f
             lastFrameNs = 0L

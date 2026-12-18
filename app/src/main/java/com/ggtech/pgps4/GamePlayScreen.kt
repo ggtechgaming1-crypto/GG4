@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
@@ -77,25 +76,6 @@ object OrbisTouchMasks {
     const val SQUARE = 0x8000
 }
 
-private fun applySurfaceFrameRate(surface: Surface?, fpsLimit: Int) {
-    if (surface == null || !surface.isValid) return
-    try {
-        val rate = if (fpsLimit > 0) fpsLimit.toFloat() else 0f
-        if (Build.VERSION.SDK_INT >= 31) {
-            surface.setFrameRate(
-                rate,
-                if (fpsLimit > 0) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                Surface.CHANGE_FRAME_RATE_ALWAYS
-            )
-        } else if (Build.VERSION.SDK_INT >= 30) {
-            surface.setFrameRate(
-                rate,
-                if (fpsLimit > 0) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-            )
-        }
-    } catch (_: Throwable) {}
-}
-
 @Composable
 fun GamePlayScreen(
     gameTitle: String,
@@ -114,15 +94,16 @@ fun GamePlayScreen(
     var isDrawerOpen by remember { mutableStateOf(false) }
     var padOpacity by remember { mutableStateOf(0.75f) }
     var showFpsPill by remember { mutableStateOf(GameConfigManager.isFpsOverlayEnabled(screenCtx)) }
+    var hudMetrics by remember { mutableStateOf(RenderHudSettings.visible(screenCtx)) }
+    var captureFps by remember { mutableStateOf(RenderHudSettings.recordDiagnostics(screenCtx)) }
     val vblankFreq = remember { GameConfigManager.getEffectiveVblankFrequency(screenCtx, titleId) }
     var fgMode by remember { mutableStateOf(GameConfigManager.getEffectiveFrameGenMode(screenCtx, titleId)) }
     val output = remember(titleId) { GameConfigManager.loadConfig(screenCtx, titleId) }
     val bootCompat = remember(titleId) { GameConfigManager.useTitleCompat(screenCtx, titleId) }
     var nextCompat by remember(titleId) { mutableStateOf(bootCompat) }
-    val cap = remember(titleId) { if (bootCompat) 0 else GameConfigManager.globalFpsTarget(screenCtx) }
+    val cap = remember(titleId) { if (bootCompat) 0 else GameConfigManager.renderFpsTarget(screenCtx) }
     var surfaceSize by remember(titleId) { mutableStateOf("pending") }
     val bootFgMode = remember { GameConfigManager.getEffectiveFrameGenMode(screenCtx, titleId) }
-    var activeSurfaceRef by remember { mutableStateOf<Surface?>(null) }
     var gpuLogEnabled by remember { mutableStateOf(GameConfigManager.isGpuDriverLogEnabled(screenCtx)) }
     var showLogPanel by remember { mutableStateOf(false) }
 
@@ -152,9 +133,7 @@ fun GamePlayScreen(
                                 android.util.Log.i("GG4-Display", "Android surface $surfaceSize")
                                 launchedW = width
                                 launchedH = height
-                                activeSurfaceRef = holder.surface
-                                val refresh = GameConfigManager.frameGenTargetHz(vblankFreq, bootFgMode)
-                                applySurfaceFrameRate(holder.surface, if (cap > 0) minOf(cap, refresh) else refresh)
+                                GameBootManager.setRenderSurfaceSize(surfaceSize)
                                 onSurfaceReady(holder.surface)
                             }
                         }
@@ -162,7 +141,7 @@ fun GamePlayScreen(
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
                             launchedW = 0
                             launchedH = 0
-                            activeSurfaceRef = null
+                            GameBootManager.setRenderSurfaceSize("pending")
                             onSurfaceDestroyed()
                         }
                     })
@@ -178,6 +157,7 @@ fun GamePlayScreen(
                     config = ControllerConfig(opacity = padOpacity),
                     isEditMode = isEditMode,
                     onExitEditMode = { isEditMode = false },
+                    onLeftStick = BachataControlServer::onTouchLeftStick,
                     onKeyChange = { key, pressed ->
                         BachataControlServer.onKeyChange(key, pressed)
                     },
@@ -186,11 +166,12 @@ fun GamePlayScreen(
             }
 
             // 2. Real-Time Native Vulkan FPS HUD (isolated scope: zero full-screen recomposition)
-            if (showFpsPill && !isDrawerOpen && !isEditMode) {
+            if (showFpsPill && hudMetrics.isNotEmpty() && !isDrawerOpen && !isEditMode) {
                 IsolatedFpsHudPill(
                     vblankFreq = vblankFreq,
                     bootFgMode = bootFgMode,
                     surfaceSize = surfaceSize,
+                    metrics = hudMetrics,
                     modifier = Modifier.align(Alignment.TopStart)
                 )
             }
@@ -345,6 +326,31 @@ fun GamePlayScreen(
                     }
 
 
+                    if (showFpsPill) RenderHudMetric.entries.forEach { metric ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(metric.label, color = Color.White, fontSize = 13.sp)
+                            Switch(checked = metric in hudMetrics, onCheckedChange = { enabled ->
+                                RenderHudSettings.setVisible(screenCtx, metric, enabled)
+                                hudMetrics = RenderHudSettings.visible(screenCtx)
+                            })
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Record FPS diagnostics (relaunch game)", color = Color.White, fontSize = 12.sp,
+                            modifier = Modifier.weight(1f))
+                        Switch(checked = captureFps, onCheckedChange = {
+                            captureFps = it
+                            RenderHudSettings.setRecordDiagnostics(screenCtx, it)
+                        })
+                    }
                     Text(
                         "ZeroFG Frame Gen: ${GameConfigManager.frameGenLabel(fgMode)}",
                         color = Color(0xFFCCCCCC),
@@ -558,47 +564,45 @@ private fun IsolatedFpsHudPill(
     vblankFreq: Int,
     bootFgMode: String,
     surfaceSize: String,
+    metrics: Set<RenderHudMetric>,
     modifier: Modifier = Modifier
 ) {
-    var gpuWait by remember { mutableStateOf(false) }
-    var liveFps by remember { mutableStateOf(0f) }
-    var liveBaseFps by remember { mutableStateOf(0f) }
-    var liveFrameMs by remember { mutableStateOf(0f) }
-    var liveFgState by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
+    val context = LocalContext.current
+    var sample by remember { mutableStateOf<GameBootManager.RenderSample?>(null) }
+    var temperature by remember { mutableStateOf<Float?>(null) }
+    var frameGenState by remember { mutableStateOf("") }
+    LaunchedEffect(metrics) {
+        var nextTemperature = 0L
         while (true) {
-            gpuWait = GameBootManager.recentGpuWait()
-            liveFps = GameBootManager.getLiveFps()
-            liveBaseFps = GameBootManager.getLiveBaseFps()
-            liveFrameMs = GameBootManager.getLiveFrameTimeMs()
-            liveFgState = GameBootManager.getLiveFrameGenState()
+            sample = GameBootManager.getRenderSample()
+            frameGenState = GameBootManager.getLiveFrameGenState()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (RenderHudMetric.BATTERY in metrics && now >= nextTemperature) {
+                temperature = RenderHudSettings.batteryCelsius(context)
+                nextTemperature = now + 5000L
+            }
             delay(500L)
         }
     }
-
-    val fpsInt = liveFps.toInt()
+    val fps = sample?.fps ?: 0f
+    val frameMs = sample?.frameMs ?: 0f
     val fpsColor = when {
-        liveFps <= 0.1f -> Color(0xFFB0BEC5)
-        liveFps >= (vblankFreq * 0.9f).coerceAtMost(50f) -> Color(0xFF69F0AE)
-        liveFps >= 50f -> Color(0xFF69F0AE)
-        liveFps >= 25f -> Color(0xFFFFD54F)
+        fps <= 0.1f -> Color(0xFFB0BEC5)
+        fps >= 29f -> Color(0xFF69F0AE)
+        fps >= 25f -> Color(0xFFFFD54F)
         else -> Color(0xFFFF5252)
     }
-    val zfgTag = if (bootFgMode != "off") {
-        val modeLbl = if (bootFgMode == "2x_hq") "ZFG 2x HQ" else "ZFG 2x"
-        val basePart = if (liveBaseFps > 0.5f) " (Base:${liveBaseFps.toInt()})" else ""
-        val stPart = if (liveFgState.isNotBlank() && liveFgState != "active" && liveFgState != "on") " [$liveFgState]" else ""
-        " | $modeLbl$basePart$stPart"
-    } else {
-        " | VBlank:${vblankFreq}"
-    }
-    val fpsText = if (liveFps > 0.1f) {
-        val msStr = String.format(java.util.Locale.US, "%.1fms", liveFrameMs)
-        "$fpsInt FPS  $msStr$zfgTag | Surface $surfaceSize"
-    } else {
-        if (gpuWait) "GPU wait • Check Compatibility" else "-- FPS$zfgTag | Surface $surfaceSize"
-    }
+    val fpsText = buildList {
+        if (RenderHudMetric.FPS in metrics) add(if (fps > 0.1f) formatRender("%.0f Render FPS", fps) else "-- Render FPS")
+        if (RenderHudMetric.FRAME_TIME in metrics) add(if (frameMs > 0.1f) formatRender("%.1f ms", frameMs) else "-- ms")
+        if (RenderHudMetric.VBLANK in metrics) add("VBlank target: $vblankFreq")
+        if (RenderHudMetric.SURFACE in metrics) add("Surface $surfaceSize")
+        if (RenderHudMetric.FRAME_GEN in metrics) {
+            add(if (bootFgMode == "off") "FG off"
+                else "FG ${GameConfigManager.frameGenLabel(bootFgMode)}${if (frameGenState.isBlank()) "" else " $frameGenState"}")
+        }
+        if (RenderHudMetric.BATTERY in metrics) add(temperature?.let { formatRender("Battery %.1f °C", it) } ?: "Battery -- °C")
+    }.joinToString(" | ")
     Box(
         modifier = modifier
             .safeDrawingPadding()
@@ -616,3 +620,6 @@ private fun IsolatedFpsHudPill(
         )
     }
 }
+
+private fun formatRender(format: String, number: Float): String =
+    String.format(java.util.Locale.US, format, number)

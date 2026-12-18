@@ -439,6 +439,13 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Pgps4HomeScreen(
                         activeSection = activeTabState.value,
+                        saveRuntimeBusy = {
+                            gameSessionActive || playingBinState.value != null ||
+                                GameBootManager.hasSaveRuntimeSurface() || BionicRuntimeClient.hasActiveBinding() ||
+                                getSystemService(android.app.ActivityManager::class.java)
+                                    ?.runningAppProcesses
+                                    ?.any { it.processName == "$packageName:native_runtime" } == true
+                        },
                         onChangeSection = { tab ->
                             if (tab != "gpu" && vulkanLoopRunningState.value) stopVulkanRenderLoop()
                             activeTabState.value = tab
@@ -1596,6 +1603,7 @@ private fun StoragePermissionGateScreen(onGrantClick: () -> Unit, onRecheckClick
 @Composable
 private fun Pgps4HomeScreen(
     activeSection: String,
+    saveRuntimeBusy: () -> Boolean,
     onChangeSection: (String) -> Unit,
     folderLabel: String,
     runtimeState: FexRuntimeState?,
@@ -1827,7 +1835,7 @@ private fun Pgps4HomeScreen(
             when (activeSection) {
                 "patches" -> PatchesSettingsTab(context = headerCtx)
                 "graphics" -> GraphicsSettingsTab(context = headerCtx)
-                "system" -> AudioSystemSettingsTab(context = headerCtx)
+                "system" -> AudioSystemSettingsTab(context = headerCtx, saveRuntimeBusy = saveRuntimeBusy)
                 "fex" -> {
                     val curThreads = runtimeState?.configuredThreads ?: 4
                     val curTso = runtimeState?.tsoEnabled ?: true
