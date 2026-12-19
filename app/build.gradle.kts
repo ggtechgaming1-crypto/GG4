@@ -14,6 +14,7 @@ android {
         applicationId = "com.ggtech.gg4"
         minSdk = 31
         targetSdk = 35
+        manifestPlaceholders["gg4AppLabel"] = "GG4"
         versionCode = 2
         versionName = "0.1.1"
 
@@ -32,7 +33,12 @@ android {
     buildTypes {
         getByName("debug") {
             // The V2 candidate installs alongside both GG4 and older test APKs.
-            if (gg4SourceTest.get()) {
+            if (providers.gradleProperty("gg4MotionTest").orNull == "true") {
+                val githubMotionTest = providers.gradleProperty("gg4MotionCi").orNull == "true"
+                applicationIdSuffix = if (githubMotionTest) ".motionci" else ".motion"
+                versionNameSuffix = if (githubMotionTest) "-motion-ci" else "-motion-test"
+                manifestPlaceholders["gg4AppLabel"] = if (githubMotionTest) "GG4 Motion GitHub Test" else "GG4 Motion Test"
+            } else if (gg4SourceTest.get()) {
                 applicationIdSuffix = ".sourcev2"
             } else {
                 applicationIdSuffix = ".dev"

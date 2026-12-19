@@ -35,6 +35,8 @@ object BachataControlServer {
     private var touchLx = 128
     private var touchLy = 128
     private val inputSeq = AtomicLong(0L)
+    private val motionPending = AtomicBoolean(false)
+    @Volatile private var phoneMotion: PhoneMotionSample? = null
     private val frameEventCount = AtomicLong(0L)
     @Volatile private var extraMask: Int = 0
     @Volatile private var targetRefreshMilliHz: Int = 60000
@@ -132,18 +134,41 @@ object BachataControlServer {
         return socketPath to contractToken
     }
 
-    private fun sendRaw(line: String) {
+    private fun sendRaw(line: String, motionOnly: Boolean = false) {
         // Never hold the lifecycle lock during blocking socket I/O.
-        val target = writer ?: return
+        val target = writer
+        if (target == null) {
+            if (motionOnly) motionPending.set(false)
+            return
+        }
         writeExec.execute {
-            if (!running.get() || writer !== target) return@execute
             try {
+                if (!running.get() || writer !== target) return@execute
                 target.write(line)
                 target.flush()
             } catch (t: Exception) {
                 if (writer === target) logCb?.invoke("[GG4-CTRL] TX error: ${t.message}")
+            } finally {
+                if (motionOnly) motionPending.set(false)
             }
         }
+    }
+
+    @Synchronized
+    internal fun updatePhoneMotion(sample: PhoneMotionSample) {
+        if (!running.get()) return
+        phoneMotion = sample
+        // Bound motion-only work on a slow socket; regular button changes stay queued normally.
+        if (motionPending.compareAndSet(false, true)) pushSnapshot(motionOnly = true)
+    }
+
+    @Synchronized
+    internal fun clearPhoneMotion() {
+        if (phoneMotion != null && running.get()) {
+            phoneMotion = PhoneMotionSample.neutral
+            pushSnapshot()
+        }
+        phoneMotion = null
     }
 
     fun onKeyChange(key: XKeycode, pressed: Boolean) {
@@ -170,7 +195,8 @@ object BachataControlServer {
         pushSnapshot()
     }
 
-    private fun pushSnapshot() {
+    @Synchronized
+    private fun pushSnapshot(motionOnly: Boolean = false) {
         var buttons = extraMask
         var lx: Int
         var ly: Int
@@ -219,8 +245,9 @@ object BachataControlServer {
 
         val seq = inputSeq.incrementAndGet()
         val unsignedButtons = buttons.toLong() and 0xFFFFFFFFL
-        val line = "BACHATA/1 INPUT slot=0 seq=$seq buttons=$unsignedButtons lx=$lx ly=$ly rx=$rx ry=$ry l2=$l2 r2=$r2 touch=0 tx=0 ty=0\n"
-        sendRaw(line)
+        val motion = phoneMotion?.wireFields().orEmpty()
+        val line = "BACHATA/1 INPUT slot=0 seq=$seq buttons=$unsignedButtons lx=$lx ly=$ly rx=$rx ry=$ry l2=$l2 r2=$r2 touch=0 tx=0 ty=0$motion\n"
+        sendRaw(line, motionOnly)
     }
 
     fun setTargetRefreshHz(hz: Int) {
@@ -249,6 +276,7 @@ object BachataControlServer {
         }
         extraMask = 0
         synchronized(this) {
+            phoneMotion = null
             // The socket owns the stream. Closing a buffered writer can block flushing stale input.
             writer = null
             try { clientSocket?.shutdownOutput() } catch (_: Throwable) {}
