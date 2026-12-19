@@ -86,6 +86,8 @@ fun GamePlayScreen(
     onSurfaceDestroyed: () -> Unit,
     onTouchMaskChange: (Int, Boolean) -> Unit,
     onExitClick: () -> Unit,
+    phoneMotionEnabled: Boolean = false,
+    onPhoneMotionChange: (Boolean) -> Unit = {},
     titleId: String = "global"
 ) {
     val screenCtx = LocalContext.current
@@ -350,6 +352,15 @@ fun GamePlayScreen(
                             captureFps = it
                             RenderHudSettings.setRecordDiagnostics(screenCtx, it)
                         })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Phone Motion (Gyro + Tilt)", color = Color.White, fontSize = 12.sp,
+                            modifier = Modifier.weight(1f))
+                        Switch(checked = phoneMotionEnabled, onCheckedChange = onPhoneMotionChange)
                     }
                     Text(
                         "ZeroFG Frame Gen: ${GameConfigManager.frameGenLabel(fgMode)}",

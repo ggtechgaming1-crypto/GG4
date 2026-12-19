@@ -1,0 +1,47 @@
+name: Build GG4 Phone Motion Test
+on:
+  push:
+    branches: [phone-motion-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gg4-phone-motion-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    if: github.ref == 'refs/heads/phone-motion-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+          cache-read-only: true
+      - name: Validate and restore pinned runtime
+        run: |
+          python3 scripts/check_display.py
+          bash scripts/prepare.sh
+      - name: Build and test the separate Android package
+        run: gradle -Pgg4MotionTest=true -Pgg4MotionCi=true :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Verify APK signature and package
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk GG4-Motion-GitHub-Test.apk
+          python3 scripts/prepare.py --check-build GG4-Motion-GitHub-Test.apk
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$signer" verify GG4-Motion-GitHub-Test.apk
+          "${signer%/*}/aapt" dump badging GG4-Motion-GitHub-Test.apk > apk-badging.txt
+          grep -E "^package: name='com\.ggtech\.gg4\.motionci' versionCode='2' versionName='0\.1\.1-motion-ci'" apk-badging.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GG4-Motion-GitHub-Test
+          path: GG4-Motion-GitHub-Test.apk
+          if-no-files-found: error
+          retention-days: 14

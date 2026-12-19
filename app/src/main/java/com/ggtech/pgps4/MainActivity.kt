@@ -104,6 +104,20 @@ class MainActivity : ComponentActivity() {
     private var audioInfoState = mutableStateOf("AAudio:Pending")
     private var preflightReportTextState = mutableStateOf("Tap 'Preflight Report' to run & export checklist.")
     private var controllerState = mutableStateOf(DualShockState())
+    private var phoneMotionEnabled by mutableStateOf(false)
+    private val phoneMotion by lazy { PhoneMotionInput(this) { display?.rotation ?: 0 } }
+
+    private fun applyPhoneMotionToggle(enabled: Boolean) {
+        if (enabled) {
+            phoneMotionEnabled = phoneMotion.start()
+            if (!phoneMotionEnabled) android.widget.Toast.makeText(
+                this, "Gyroscope or accelerometer is unavailable", android.widget.Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            if (phoneMotionEnabled) phoneMotion.stop()
+            phoneMotionEnabled = false
+        }
+    }
     private var nativePadPacketState = mutableStateOf("NativePad:Idle")
     private var selectedTreeUri: Uri? = null
 
@@ -434,6 +448,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onTouchMaskChange = { maskBit, held -> updateTouchOverlayMask(maskBit, held) },
                         onExitClick = { exitGameSession() },
+                        phoneMotionEnabled = phoneMotionEnabled,
+                        onPhoneMotionChange = ::applyPhoneMotionToggle,
                         titleId = GameBootManager.titleKey(playingBin)
                     )
                 } else {
@@ -562,6 +578,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        applyPhoneMotionToggle(false)
         stopVulkanRenderLoop()
         if (playingBinState.value != null) {
             stopGameSurfaceOnly()
@@ -658,6 +675,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exitGameSession() {
+        applyPhoneMotionToggle(false)
         gameSessionLogState.value = GameBootManager.getBridgeLogText()
         mainHandler.removeCallbacks(sessionPollRunnable)
         touchOverlayMask = 0
