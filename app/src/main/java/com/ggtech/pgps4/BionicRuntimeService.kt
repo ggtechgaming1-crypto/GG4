@@ -116,7 +116,14 @@ class BionicRuntimeService : Service() {
                 val renderReady = NativeRuntimeBridge.renderMonitorLoaded &&
                     RenderFrameMonitor.nativeStart(renderTarget)
                 writeLine(logPfd, "[GG4-FPS] Render integration=$renderReady | target=$renderTarget")
-                if (!renderReady) writeLine(logPfd, "[GG4-FPS] Guest render pacing/monitor unavailable")
+                if (!renderReady) {
+                    writeLine(logPfd, "[GG4-FPS] Guest render pacing/monitor unavailable")
+                    if (envp.contains("PGPS4_THERMAL_PROFILE=cool") && renderTarget == 30) {
+                        // Never silently launch uncapped when the user requested Cool.
+                        android.util.Log.e("GG4-FPS", "Cool mode cannot verify render pacing; launch stopped")
+                        return@Thread
+                    }
+                }
                                 try {
                     SDLActivity.setContext(applicationContext)
                     SDLAudioManager.setContext(applicationContext)

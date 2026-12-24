@@ -87,7 +87,7 @@ object GameConfigManager {
             logType = str("logType", "async"),
             vblankDivider = 1,
             resLabel = preset.label,
-            fpsLimit = globalFpsTarget(context),
+            fpsLimit = renderFpsTarget(context),
             presentMode = str("presentMode", "Auto"),
             displayMode = str("displayMode", "Fit"),
             pipelineCache = bool("pipelineCache", true),
@@ -111,7 +111,7 @@ object GameConfigManager {
             readbackLinearImages = bool("readbackLinearImages", rbLegacy),
             rcasAttenuation = int("rcasAttenuation", 250).coerceIn(0, 1000),
             hdrAllowed = bool("hdrAllowed", false),
-            dumpShaders = bool("dumpShaders", false),
+            dumpShaders = getThermalProfile(context) != "cool" && bool("dumpShaders", false),
             patchShaders = bool("patchShaders", false)
         )
         // Never persist these overrides into the user's global profile.
@@ -145,13 +145,16 @@ object GameConfigManager {
             .edit().putString("cb_test_v1", value).apply()
     }
     fun captainMode(context: Context, titleId: String): String =
-        if (titleId != "global" && titleId == captainKey) captainChoice(context) else "Off"
+        if (getThermalProfile(context) != "cool" && titleId != "global" && titleId == captainKey)
+            captainChoice(context) else "Off"
 
     fun useTitleCompat(context: Context, titleId: String): Boolean =
-        captainMode(context, titleId) != "Off" ||
-        titleId.isNotBlank() && titleId != "global" &&
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("compat_title_$titleId", false)
+        getThermalProfile(context) != "cool" && (
+            captainMode(context, titleId) != "Off" ||
+            titleId.isNotBlank() && titleId != "global" &&
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean("compat_title_$titleId", false)
+        )
 
     fun setTitleCompat(context: Context, titleId: String, enabled: Boolean) {
         if (titleId.isBlank() || titleId == "global") return
@@ -282,9 +285,32 @@ object GameConfigManager {
     fun globalFpsTarget(context: Context): Int =
         if (getThermalProfile(context) == "cool") 30 else 0
 
+    // Cool is an effective profile, not a display-refresh hint. Keep the user's
+    // manual render target intact so leaving Cool restores it.
     fun renderFpsTarget(context: Context): Int =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt("render_fps_target", 0).takeIf { it == 30 } ?: 0
+        if (getThermalProfile(context) == "cool") 30 else
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt("render_fps_target", 0).takeIf { it == 30 } ?: 0
+
+    /** One tap restores the original Cool All baseline. No saves are touched. */
+    fun applyCoolAll(context: Context): GameConfig {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("thermal_profile", "cool")
+            .putString("global_resLabel", "540p")
+            .putInt("global_internalScreenWidth", 960)
+            .putInt("global_internalScreenHeight", 540)
+            .putInt("global_windowWidth", 960)
+            .putInt("global_windowHeight", 540)
+            .putBoolean("enable_main_system_log", false)
+            .putBoolean("enable_gpu_driver_log", false)
+            .putBoolean("record_render_fps_diagnostics", false)
+            .putBoolean("global_dumpShaders", false)
+            .putString("global_logType", "async")
+            .apply()
+        GameBootManager.setMainSystemLogEnabled(false)
+        GameBootManager.setGpuDriverLogEnabled(false)
+        return loadConfig(context, "global")
+    }
 
     fun setRenderFpsTarget(context: Context, fps: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

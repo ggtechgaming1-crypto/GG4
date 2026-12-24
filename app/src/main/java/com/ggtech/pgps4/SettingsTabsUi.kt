@@ -246,11 +246,10 @@ fun GraphicsSettingsTab(context: Context) {
                 }
 
                 Button(onClick = {
+                    cfg = GameConfigManager.applyCoolAll(context)
                     thermalProfile = "cool"
-                    GameConfigManager.setThermalProfile(context, "cool")
                     intWText = "960"; intHText = "540"; winWText = "960"; winHText = "540"
-                    update(cfg.copy(resLabel = "540p", internalScreenWidth = 960, internalScreenHeight = 540,
-                        windowWidth = 960, windowHeight = 540), "All games: 540p + Cool. Restart game.")
+                    statusMsg = "All games: 540p • 30 Render FPS • 33.3 ms target • FrameGen/Logs OFF. Restart game."
                 }) { Text("540p + Cool • All games") }
                 OutlinedButton(onClick = {
                     thermalProfile = "compat"
@@ -259,7 +258,7 @@ fun GraphicsSettingsTab(context: Context) {
                 }) { Text(if (thermalProfile == "compat") "✓ Compatibility" else "Compatibility") }
                 val thermalDesc = when (thermalProfile) {
                     "compat" -> "60 Hz VBlank • No FPS hook or frame generation. FPS may be unavailable. Choose Balanced to restore saved timing."
-                    "cool" -> "Cool profile • Frame generation off; choose Render FPS separately"
+                    "cool" -> "30 Render FPS (33.3 ms target) • Frame generation off. Original VBlank unchanged."
                     "turbo" -> "Turbo • No GG4 FPS cap"
                     else -> "Balanced • No GG4 FPS cap"
                 }
@@ -437,19 +436,19 @@ fun GraphicsSettingsTab(context: Context) {
                     }
                 )
 
-                var renderTarget by remember { mutableStateOf(GameConfigManager.renderFpsTarget(context)) }
+                var renderTarget by remember(thermalProfile) { mutableStateOf(GameConfigManager.renderFpsTarget(context)) }
                 Text("Render FPS target (restart game)", style = MaterialTheme.typography.bodyMedium)
                 Text("Paces guest workloads before rendering. Does not set the display refresh rate.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0 to "Auto", 30 to "30 Render FPS").forEach { (target, label) ->
                         val set = {
-                            renderTarget = target
                             GameConfigManager.setRenderFpsTarget(context, target)
+                            renderTarget = GameConfigManager.renderFpsTarget(context)
                             statusMsg = "Render target updated. Restart the game to apply."
                         }
-                        if (target == renderTarget) Button(onClick = set) { Text("✓ $label") }
-                        else OutlinedButton(onClick = set) { Text(label) }
+                        if (target == renderTarget) Button(enabled = thermalProfile != "cool", onClick = set) { Text("✓ $label") }
+                        else OutlinedButton(enabled = thermalProfile != "cool", onClick = set) { Text(label) }
                     }
                 }
                 var metrics by remember { mutableStateOf(RenderHudSettings.visible(context)) }

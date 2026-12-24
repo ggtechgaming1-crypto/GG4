@@ -4,6 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val gg4CoolTest = providers.gradleProperty("gg4CoolTest").map { it == "true" }.orElse(false)
 val gg4SourceTest = providers.gradleProperty("gg4SourceTest").map { it == "true" }.orElse(false)
 
 android {
@@ -14,8 +15,9 @@ android {
         applicationId = "com.ggtech.gg4"
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
+        versionCode = if (gg4CoolTest.get()) 3 else 2
         versionName = "0.1.1"
+        manifestPlaceholders["appLabel"] = "GG4"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -32,7 +34,11 @@ android {
     buildTypes {
         getByName("debug") {
             // The V2 candidate installs alongside both GG4 and older test APKs.
-            if (gg4SourceTest.get()) {
+            if (gg4CoolTest.get()) {
+                applicationIdSuffix = ".cooltest"
+                versionNameSuffix = "-cooltest"
+                manifestPlaceholders["appLabel"] = "GG4 Cool Test"
+            } else if (gg4SourceTest.get()) {
                 applicationIdSuffix = ".sourcev2"
             } else {
                 applicationIdSuffix = ".dev"

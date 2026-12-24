@@ -52,3 +52,29 @@ assert 'copyGPUBuffers = cb == "A"' in cfg and 'if (cb in listOf("A", "B", "C", 
 assert 'probe?.record(line)' in boot and 'Copy test report' in game
 assert 'GameConfigManager.identifyGame(bin)' in src('MainActivity')
 print("Captain profile and report wiring passed")
+
+# Cool All must converge to one effective profile despite old title settings.
+cool = cfg.split("fun applyCoolAll(context: Context): GameConfig", 1)[1].split("fun setRenderFpsTarget", 1)[0]
+for check in (
+    '.putString("thermal_profile", "cool")',
+    '.putString("global_resLabel", "540p")',
+    '.putInt("global_internalScreenWidth", 960)',
+    '.putInt("global_internalScreenHeight", 540)',
+    '.putInt("global_windowWidth", 960)',
+    '.putInt("global_windowHeight", 540)',
+    '.putBoolean("enable_main_system_log", false)',
+    '.putBoolean("enable_gpu_driver_log", false)',
+    '.putBoolean("record_render_fps_diagnostics", false)',
+    '.putBoolean("global_dumpShaders", false)',
+    'GameBootManager.setMainSystemLogEnabled(false)',
+    'GameBootManager.setGpuDriverLogEnabled(false)',
+):
+    assert check in cool, check
+assert 'if (getThermalProfile(context) == "cool") 30 else' in cfg.split('fun renderFpsTarget', 1)[1].split('fun applyCoolAll', 1)[0]
+assert 'getThermalProfile(context) != "cool" && (' in cfg
+assert 'getThermalProfile(context) != "cool" && titleId != "global"' in cfg
+assert 'cfg = GameConfigManager.applyCoolAll(context)' in ui
+assert 'remember(thermalProfile) { mutableStateOf(GameConfigManager.renderFpsTarget(context)) }' in ui
+assert 'Cool mode cannot verify render pacing; launch stopped' in src('BionicRuntimeService')
+assert 'BACHATA_HOTPATH_LOGGING=${if (wantAnyLog) "1" else "0"}' in boot
+print("Cool All one-tap profile, logs off, verified-pacer requirement passed")
